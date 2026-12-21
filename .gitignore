@@ -1,0 +1,18 @@
+# Build outputs
+dist/
+build/
+tmp/
+*.tar.xz
+*.tar.gz
+*.tgz
+*.exe
+*.obj
+*.lib
+
+# Local download cache
+.cache/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
