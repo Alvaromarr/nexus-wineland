@@ -17,15 +17,8 @@ on:
         description: "Nexus Runtime release tag (empty = latest stable)"
         required: false
         default: ""
-      variant:
-        description: "Proton-Wineland variant"
-        type: choice
-        default: x86_64
-        options:
-          - x86_64
-          - x86_64_v3
       force:
-        description: "Rebuild and overwrite the release even if it already exists"
+        description: "Rebuild and overwrite both variant releases even if they already exist"
         type: boolean
         default: false
 
@@ -54,17 +47,17 @@ jobs:
       - name: Test merge and validation
         run: ./tests/test-merge.sh
 
-  resolve:
+  build-release:
+    needs: test
     if: github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    outputs:
-      should_build: ${{ steps.resolve.outputs.should_build }}
-      release_tag: ${{ steps.resolve.outputs.release_tag }}
-      release_name: ${{ steps.resolve.outputs.release_name }}
-      proton_tag: ${{ steps.resolve.outputs.proton_tag }}
-      nexus_tag: ${{ steps.resolve.outputs.nexus_tag }}
-      variant: ${{ steps.resolve.outputs.variant }}
+    permissions:
+      contents: write
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [x86_64, x86_64_v3]
     steps:
       - uses: actions/checkout@v4
       - name: Resolve upstream releases
@@ -74,15 +67,15 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           INPUT_PROTON_TAG: ${{ github.event.inputs.proton_tag }}
           INPUT_NEXUS_TAG: ${{ github.event.inputs.nexus_tag }}
-          INPUT_VARIANT: ${{ github.event.inputs.variant }}
           INPUT_FORCE: ${{ github.event.inputs.force }}
+          VARIANT: ${{ matrix.variant }}
         run: |
           set -euo pipefail
           args=(
             --proton-repo "$PROTON_REPO"
             --nexus-repo "$NEXUS_REPO"
             --release-repo "$GITHUB_REPOSITORY"
-            --variant "${INPUT_VARIANT:-x86_64}"
+            --variant "$VARIANT"
             --output-json "$RUNNER_TEMP/build-plan.json"
             --github-output "$GITHUB_OUTPUT"
           )
@@ -96,72 +89,38 @@ jobs:
             args+=(--force)
           fi
           python3 scripts/resolve-release.py "${args[@]}"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: build-plan
-          path: ${{ runner.temp }}/build-plan.json
-          retention-days: 7
-          if-no-files-found: error
-
-  build:
-    needs: [test, resolve]
-    if: needs.resolve.outputs.should_build == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
       - name: Install build tools
+        if: steps.resolve.outputs.should_build == 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends xz-utils
-      - uses: actions/download-artifact@v4
-        with:
-          name: build-plan
-          path: ${{ runner.temp }}/plan
       - name: Build hybrid runtime
+        if: steps.resolve.outputs.should_build == 'true'
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_SHA: ${{ github.sha }}
         run: |
           ./scripts/build-release.sh \
-            --plan "$RUNNER_TEMP/plan/build-plan.json" \
+            --plan "$RUNNER_TEMP/build-plan.json" \
             --dist-dir "$RUNNER_TEMP/dist" \
             --cache-dir "$RUNNER_TEMP/upstream-cache"
-      - name: Upload release assets
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-assets
-          path: ${{ runner.temp }}/dist/
-          retention-days: 7
-          if-no-files-found: error
-
-  release:
-    needs: [resolve, build]
-    if: needs.resolve.outputs.should_build == 'true'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    timeout-minutes: 30
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: release-assets
-          path: dist
       - name: Publish GitHub Release
+        if: steps.resolve.outputs.should_build == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ needs.resolve.outputs.release_tag }}
-          RELEASE_NAME: ${{ needs.resolve.outputs.release_name }}
+          RELEASE_TAG: ${{ steps.resolve.outputs.release_tag }}
+          RELEASE_NAME: ${{ steps.resolve.outputs.release_name }}
         run: |
           set -euo pipefail
           shopt -s nullglob
+          dist="$RUNNER_TEMP/dist"
           assets=(
-            dist/Nexus-Wineland-Wayland-*.tar.xz
-            dist/Nexus-Wineland-Wayland-*.tar.xz.sha256
-            dist/Nexus-Wineland-Wayland-*.tar.xz.sha512
-            dist/build-manifest.json
+            "$dist"/Nexus-Wineland-Wayland-*.tar.xz
+            "$dist"/Nexus-Wineland-Wayland-*.tar.xz.sha256
+            "$dist"/Nexus-Wineland-Wayland-*.tar.xz.sha512
+            "$dist"/build-manifest.json
           )
           if [ "${#assets[@]}" -eq 0 ]; then
             echo "No assets to publish" >&2
@@ -169,10 +128,10 @@ jobs:
           fi
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
-            gh release edit "$RELEASE_TAG" --title "$RELEASE_NAME" --notes-file dist/release-notes.md
+            gh release edit "$RELEASE_TAG" --title "$RELEASE_NAME" --notes-file "$dist/release-notes.md"
           else
             gh release create "$RELEASE_TAG" "${assets[@]}" \
               --target "$GITHUB_SHA" \
               --title "$RELEASE_NAME" \
-              --notes-file dist/release-notes.md
+              --notes-file "$dist/release-notes.md"
           fi

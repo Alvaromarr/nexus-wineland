@@ -35,15 +35,16 @@ The workflow in `.github/workflows/build.yml` runs:
 It resolves the latest stable releases from
 `nanomatters/proton-salkim` and `domsvoboda/nexus-runtime`, downloads and
 verifies their SHA-512 checksums, merges the runtimes, validates the result,
-and publishes a GitHub Release with:
+builds both the `x86_64` and `x86_64_v3` variants, and publishes one GitHub
+Release per variant with:
 
 - `Nexus-Wineland-Wayland-<wineland>-<nexus>-<variant>.tar.xz`
 - `.tar.xz.sha256` and `.tar.xz.sha512`
 - `build-manifest.json`
 
-If a release already exists for the current upstream pair, the workflow skips
-the build. Use `workflow_dispatch` with `force` to rebuild and overwrite the
-assets, or pass explicit `proton_tag` and `nexus_tag` values.
+If a release already exists for the current upstream pair and variant, that
+variant is skipped. Use `workflow_dispatch` with `force` to rebuild and
+overwrite both releases, or pass explicit `proton_tag` and `nexus_tag` values.
 
 No binaries are stored in the Git repository. Release assets are produced only
 by GitHub Actions.

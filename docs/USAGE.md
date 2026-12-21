@@ -76,8 +76,8 @@ The runtime is placed at `<output>/Nexus-Wineland-Wayland`.
 
 ## 2. Updating when upstream changes
 
-GitHub Actions builds a new release when Proton-Wineland or Nexus Runtime
-publishes a new stable release.
+GitHub Actions builds new `x86_64` and `x86_64_v3` releases when
+Proton-Wineland or Nexus Runtime publishes a new stable release.
 
 To update a local installation:
 
